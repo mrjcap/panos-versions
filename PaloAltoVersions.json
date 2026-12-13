@@ -1,5 +1,19 @@
 [
   {
+    "version": "11.2.10-h20",
+    "released-on": "2026/12/11 09:51:52",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "12.1.4-h16",
+    "released-on": "2026/12/11 09:19:01",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
     "version": "11.1.16-h9",
     "released-on": "2026/12/10 12:54:02",
     "latest": "no",
