@@ -1,5 +1,54 @@
 [
   {
+    "version": "11.2.13-h7",
+    "released-on": "2026/12/13 12:26:15",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "11.2.4-h26",
+    "released-on": "2026/12/13 12:20:55",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "10.2.16-h15",
+    "released-on": "2026/12/13 11:35:52",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "10.2.13-h30",
+    "released-on": "2026/12/13 11:29:15",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "10.2.7-h42",
+    "released-on": "2026/12/13 11:27:16",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "11.2.16-h5",
+    "released-on": "2026/12/13 10:53:11",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
+    "version": "11.1.4-h41",
+    "released-on": "2026/12/12 23:35:51",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
     "version": "11.2.10-h20",
     "released-on": "2026/12/11 09:51:52",
     "latest": "no",
