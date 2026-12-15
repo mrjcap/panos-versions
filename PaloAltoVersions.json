@@ -115,7 +115,7 @@
     "version": "10.2.18-h16",
     "released-on": "2026/12/07 16:25:05",
     "latest": "no",
-    "preferred": false,
+    "preferred": true,
     "base": false
   },
   {
@@ -402,7 +402,7 @@
     "version": "10.2.18-h14",
     "released-on": "2026/11/09 09:39:57",
     "latest": "no",
-    "preferred": true,
+    "preferred": false,
     "base": false
   },
   {
