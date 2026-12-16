@@ -38,7 +38,7 @@
     "version": "11.2.16-h5",
     "released-on": "2026/12/13 10:53:11",
     "latest": "no",
-    "preferred": false,
+    "preferred": true,
     "base": false
   },
   {
@@ -346,7 +346,7 @@
     "version": "11.2.10-h18",
     "released-on": "2026/11/10 09:06:53",
     "latest": "no",
-    "preferred": true,
+    "preferred": false,
     "base": false
   },
   {
