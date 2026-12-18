@@ -84,6 +84,13 @@
     "base": false
   },
   {
+    "version": "12.1.10-h8",
+    "released-on": "2026/12/09 21:52:13",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
     "version": "12.1.7-h16",
     "released-on": "2026/12/09 21:28:02",
     "latest": "no",
