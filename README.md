@@ -118,6 +118,10 @@ acts as a level-triggered reconciler to keep
      if none exists, pushes the branch and opens a PR with retry and
      ambiguous-failure recovery.
 
+Before pushing to the fork, the workflow runs a best-effort server-side
+`merge-upstream` sync so upstream `.github/workflows/` commits do not require
+the `workflow` PAT scope.
+
 ### Manual trigger
 
 ```bash

@@ -122,6 +122,13 @@ jobs:
             git "$@"
           }
 
+          sync_fork_upstream() {
+            local sync_err
+            if ! sync_err=$(gh api "repos/${FORK_REPO}/merge-upstream" -f branch="$UPSTREAM_BRANCH" 2>&1); then
+              printf 'Note: fork merge-upstream skipped: %s\n' "$sync_err" >&2
+            fi
+          }
+
           pr_json=$(gh api "repos/${UPSTREAM_REPO}/pulls?state=open&head=${FORK_OWNER}:${BRANCH_NAME}&per_page=1")
           pr_number=$(printf '%s' "$pr_json" | jq -r '.[0].number // empty')
           if [ -n "$pr_number" ] && ! [[ "$pr_number" =~ ^[0-9]+$ ]]; then
@@ -186,6 +193,8 @@ jobs:
               fi
             fi
 
+            sync_fork_upstream
+
             set +e
             push_err=$(git_auth push \
               --force-with-lease="refs/heads/${BRANCH_NAME}:${old_sha}" \
@@ -221,6 +230,8 @@ jobs:
             echo "Open PR matching title prefix '${PR_PREFIX}' already exists (count=$prefix_count), skipping creation"
             exit 0
           fi
+
+          sync_fork_upstream
 
           git_auth push -f "https://github.com/${FORK_REPO}.git" "HEAD:refs/heads/${BRANCH_NAME}"
 
