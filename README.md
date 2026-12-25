@@ -107,8 +107,9 @@ acts as a level-triggered reconciler to keep
 
 1. Runs on pushes modifying `PaloAltoVersions.json`, every 6 hours on a schedule
    (`17 */6 * * *`), or via manual `workflow_dispatch`.
-2. Shallow-fetches upstream `master` directly into `upstream/` and runs
-   `.github/scripts/update_panos_endoflife.py` against `products/pan-os.md`.
+2. Fetches upstream `master` (`--filter=blob:none`) directly into `upstream/`
+   and runs `.github/scripts/update_panos_endoflife.py` against
+   `products/pan-os.md`.
 3. Queries the upstream REST `/pulls` API for an open PR on
    `<fork-owner>:update-panos-versions`:
    - If one exists with only bot-authored commits, updates the fork branch in
@@ -116,10 +117,6 @@ acts as a level-triggered reconciler to keep
    - Otherwise checks for any open `@me` PR whose title starts with `[pan-os]`;
      if none exists, pushes the branch and opens a PR with retry and
      ambiguous-failure recovery.
-
-A companion CI workflow ([`ci.yml`](.github/workflows/ci.yml)) runs bytecode
-compilation, unit tests (`python -W error -m unittest`) on Python 3.12 and 3.13,
-and YAML plus `bash -n` validation on workflow `run:` blocks.
 
 ### Manual trigger
 

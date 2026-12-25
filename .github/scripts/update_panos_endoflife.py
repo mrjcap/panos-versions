@@ -289,7 +289,7 @@ def _strip_yaml_comment_and_quotes(raw_val):
                 return "".join(buf), comment
             buf.append(ch)
             i += 1
-        return stripped, ""
+        raise ValueError(f"Unclosed {quote} quote in YAML scalar: {stripped!r}")
 
     if stripped.startswith("#"):
         return "", s

@@ -207,6 +207,9 @@ releases:
 
         self.assertEqual(parse_md_releases("no frontmatter here"), [])
         self.assertEqual(parse_md_releases("---\ntitle: X\n---\nbody"), [])
+        unclosed_md = '---\nreleases:\n  - releaseCycle: "12.1"\n    latest: "12.1.4\n---\n'
+        with self.assertRaises(ValueError):
+            parse_md_releases(unclosed_md)
 
     def test_apply_updates_exact_multiple_and_preserves_comments(self):
         md_content = """---
@@ -896,7 +899,7 @@ releases:
             capture_output=True,
         )
         self.assertEqual(ok_proc.returncode, 0, ok_proc.stderr)
-        self.assertIn("4 ratcheted comments", ok_proc.stdout)
+        self.assertIn("2 ratcheted comments", ok_proc.stdout)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
