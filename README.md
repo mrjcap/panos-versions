@@ -15,7 +15,8 @@ The updater script runs privately and is not included in this repository.
 
 ## Data format
 
-`PaloAltoVersions.json` contains a flat array of release objects:
+`PaloAltoVersions.json` contains a flat array of release objects (for `12.x`,
+available versions currently begin at `.2`):
 
 ```json
 [
@@ -40,7 +41,9 @@ The updater script runs privately and is not included in this repository.
 
 - `version`: Release string (e.g. `11.2.6` or `11.1.13-h3`).
 - `released-on`: Release timestamp from the firewall (`YYYY/MM/DD HH:mm:ss`).
-- `latest`: `"yes"` if this is the newest release in the feed, otherwise `"no"`.
+- `latest`: Raw `latest` flag returned by the firewall XML API (`"yes"` or
+  `"no"`); not guaranteed unique across cycles (multiple branches can carry
+  `"yes"` at once).
 - `preferred`: `true` if Palo Alto currently recommends this release for production.
 - `base`: `true` if this is a baseline image required before installing
   maintenance releases in the feature family.
@@ -99,24 +102,40 @@ XML API counterparts:
 ## Automated endoflife.date updates
 
 A GitHub Actions workflow ([`update-endoflife.yml`](.github/workflows/update-endoflife.yml))
-keeps [endoflife.date](https://github.com/endoflife-date/endoflife.date) in sync:
+acts as a level-triggered reconciler to keep
+[endoflife.date](https://github.com/endoflife-date/endoflife.date) in sync:
 
-1. When `PaloAltoVersions.json` updates on `master`, the workflow runs
-   `.github/scripts/update_panos_endoflife.py`.
-2. The script compares versions against upstream `products/pan-os.md`.
-3. If a newer release exists for any cycle and no open `[pan-os]` PR is pending,
-   it opens a pull request on upstream.
+1. Runs on pushes modifying `PaloAltoVersions.json`, every 6 hours on a schedule
+   (`17 */6 * * *`), or via manual `workflow_dispatch`.
+2. Shallow-fetches upstream `master` directly into `upstream/` and runs
+   `.github/scripts/update_panos_endoflife.py` against `products/pan-os.md`.
+3. Queries the upstream REST `/pulls` API for an open PR on
+   `<fork-owner>:update-panos-versions`:
+   - If one exists with only bot-authored commits, updates the fork branch in
+     place with `--force-with-lease` and keeps any maintainer-edited PR title.
+   - Otherwise checks for any open `@me` PR whose title starts with `[pan-os]`;
+     if none exists, pushes the branch and opens a PR with retry and
+     ambiguous-failure recovery.
+
+A companion CI workflow ([`ci.yml`](.github/workflows/ci.yml)) runs bytecode
+compilation, unit tests (`python -W error -m unittest`) on Python 3.12 and 3.13,
+and YAML plus `bash -n` validation on workflow `run:` blocks.
 
 ### Manual trigger
 
 ```bash
+# Live run
 gh workflow run update-endoflife.yml --repo mrjcap/panos-versions
+
+# Dry run (checks for updates without pushing or creating/updating a PR)
+gh workflow run update-endoflife.yml --repo mrjcap/panos-versions -f dry_run=true
 ```
 
 ### Workflow secrets and variables
 
-| Name | Type | Purpose |
-| --- | --- | --- |
-| `ENDOFLIFE_PAT` | Secret (`public_repo`) | Authenticates to fork and opens PRs against upstream |
-| `GIT_NAME` | Variable | Git commit author name |
-| `GIT_EMAIL` | Variable | Git commit author email |
+| Name | Type | Required | Purpose |
+| --- | --- | --- | --- |
+| `ENDOFLIFE_PAT` | Secret | Yes | Pushes fork branch & manages upstream PRs |
+| `FORK_REPO` | Variable | No | Fork slug (default: `mrjcap/endoflife.date`) |
+| `GIT_NAME` | Variable | No | Commit author name (default: PAT login) |
+| `GIT_EMAIL` | Variable | No | Commit email (default: PAT noreply) |

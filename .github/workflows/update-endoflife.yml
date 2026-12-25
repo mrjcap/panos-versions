@@ -4,13 +4,30 @@ on:
   push:
     branches: [master]
     paths: ['PaloAltoVersions.json']
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check for updates without pushing or opening/updating a PR
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: update-endoflife
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     env:
-      FORK_REPO: mrjcap/endoflife.date
+      FORK_REPO: ${{ vars.FORK_REPO || 'mrjcap/endoflife.date' }}
       UPSTREAM_REPO: endoflife-date/endoflife.date
       UPSTREAM_BRANCH: master
       PRODUCT_FILE: products/pan-os.md
@@ -21,136 +38,217 @@ jobs:
 
     steps:
       - name: Checkout panos-versions
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || 'master' }}
+          persist-credentials: false
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 
-      - name: Fetch pan-os.md from upstream
+      - name: Fetch upstream master
         run: |
-          curl -sL -o pan-os.md \
-            https://raw.githubusercontent.com/${{ env.UPSTREAM_REPO }}/${{ env.UPSTREAM_BRANCH }}/${{ env.PRODUCT_FILE }}
+          set -euo pipefail
+          rm -rf upstream
+          git init upstream
+          cd upstream
+          git remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --filter=blob:none --no-tags origin "+refs/heads/${UPSTREAM_BRANCH}:refs/remotes/origin/${UPSTREAM_BRANCH}"
+          git checkout -B "$UPSTREAM_BRANCH" "refs/remotes/origin/${UPSTREAM_BRANCH}"
+
+          if [ -L "$PRODUCT_FILE" ] || [ ! -f "$PRODUCT_FILE" ]; then
+            echo "Error: $PRODUCT_FILE is missing or is a symlink" >&2
+            exit 1
+          fi
+          upstream_root=$(realpath .)
+          product_real=$(realpath "$PRODUCT_FILE")
+          case "$product_real" in
+            "${upstream_root}/"*) ;;
+            *)
+              echo "Error: $PRODUCT_FILE resolves outside upstream directory" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Check for version updates
         id: check
         run: |
-          output=$(python ${{ env.SCRIPT_PATH }} \
-            --json ${{ env.JSON_FILE }} \
-            --md pan-os.md \
-            --output pan-os-updated.md)
+          set -euo pipefail
+          output=$(python "$SCRIPT_PATH" \
+            --json "$JSON_FILE" \
+            --md "upstream/${PRODUCT_FILE}" \
+            --output pan-os-updated.md \
+            --title-prefix "$PR_PREFIX" \
+            --github-output "$GITHUB_OUTPUT")
 
-          first_line=$(echo "$output" | head -1)
-          if [ "$first_line" = "NO_UPDATES" ]; then
-            echo "has_updates=false" >> "$GITHUB_OUTPUT"
-            echo "No updates needed"
-          else
-            echo "has_updates=true" >> "$GITHUB_OUTPUT"
-            summary=$(echo "$output" | tail -n +2)
-            {
-              echo "summary<<EOF"
-              echo "$summary"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-            echo "Updates found:"
-            echo "$summary"
+          printf '%s\n' "$output"
 
-            # Dynamic PR title suffix
-            count=$(echo "$summary" | wc -l)
-            if [ "$count" -eq 1 ]; then
-              title_suffix=$(echo "$summary" | sed 's/ -> / → /')
-            else
-              cycles=$(echo "$summary" | cut -d: -f1 | paste -sd ", ")
-              title_suffix="$cycles ($count cycles)"
-            fi
-            echo "title_suffix=$title_suffix" >> "$GITHUB_OUTPUT"
+      - name: Reconcile fork branch and PR
+        if: steps.check.outputs.has_updates == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.ENDOFLIFE_PAT }}
+          GIT_NAME_VAR: ${{ vars.GIT_NAME }}
+          GIT_EMAIL_VAR: ${{ vars.GIT_EMAIL }}
+          PR_TITLE: ${{ steps.check.outputs.pr_title }}
+          PR_SUMMARY: ${{ steps.check.outputs.summary }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "Error: ENDOFLIFE_PAT secret is empty" >&2
+            exit 1
           fi
 
-      - name: Check for existing open PRs
-        if: steps.check.outputs.has_updates == 'true'
-        id: pr_check
-        env:
-          GH_TOKEN: ${{ secrets.ENDOFLIFE_PAT }}
-        run: |
-          count=$(gh pr list \
-            --repo ${{ env.UPSTREAM_REPO }} \
-            --state open \
-            --author ${{ github.repository_owner }} \
-            --search "${{ env.PR_PREFIX }}" \
-            --json number \
-            --jq 'length')
+          FORK_OWNER="${FORK_REPO%%/*}"
+          AUTHED_LOGIN=$(gh api user --jq '.login')
+          AUTHED_ID=$(gh api user --jq '.id')
+          EFFECTIVE_NAME="${GIT_NAME_VAR:-$AUTHED_LOGIN}"
+          EFFECTIVE_EMAIL="${GIT_EMAIL_VAR:-${AUTHED_ID}+${AUTHED_LOGIN}@users.noreply.github.com}"
 
-          if [ "$count" -gt "0" ]; then
-            echo "pr_exists=true" >> "$GITHUB_OUTPUT"
-            echo "Open PR already exists, skipping"
-          else
-            echo "pr_exists=false" >> "$GITHUB_OUTPUT"
+          git_auth() {
+            local auth_b64
+            auth_b64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="Authorization: Basic ${auth_b64}" \
+            git "$@"
+          }
+
+          pr_json=$(gh api "repos/${UPSTREAM_REPO}/pulls?state=open&head=${FORK_OWNER}:${BRANCH_NAME}&per_page=1")
+          pr_number=$(printf '%s' "$pr_json" | jq -r '.[0].number // empty')
+          if [ -n "$pr_number" ] && ! [[ "$pr_number" =~ ^[0-9]+$ ]]; then
+            echo "Error: Unexpected pr_number value: $pr_number" >&2
+            exit 1
           fi
 
-      - name: Cleanup merged branch
-        if: steps.check.outputs.has_updates == 'true' && steps.pr_check.outputs.pr_exists == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.ENDOFLIFE_PAT }}
-        run: |
-          gh api repos/${{ env.FORK_REPO }}/git/refs/heads/${{ env.BRANCH_NAME }} \
-            -X DELETE 2>/dev/null || true
+          cd upstream
+          if [ -L "$PRODUCT_FILE" ] || [ ! -f "$PRODUCT_FILE" ]; then
+            echo "Error: $PRODUCT_FILE is missing or is a symlink" >&2
+            exit 1
+          fi
+          upstream_root=$(realpath .)
+          product_real=$(realpath "$PRODUCT_FILE")
+          case "$product_real" in
+            "${upstream_root}/"*) ;;
+            *)
+              echo "Error: $PRODUCT_FILE resolves outside upstream directory" >&2
+              exit 1
+              ;;
+          esac
 
-      - name: Sync fork with upstream
-        if: steps.check.outputs.has_updates == 'true' && steps.pr_check.outputs.pr_exists == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.ENDOFLIFE_PAT }}
-        run: |
-          gh api repos/${{ env.FORK_REPO }}/merge-upstream \
-            -f branch=${{ env.UPSTREAM_BRANCH }}
+          git config user.name "$EFFECTIVE_NAME"
+          git config user.email "$EFFECTIVE_EMAIL"
+          git checkout -B "$BRANCH_NAME" "refs/remotes/origin/${UPSTREAM_BRANCH}"
 
-      - name: Checkout fork
-        if: steps.check.outputs.has_updates == 'true' && steps.pr_check.outputs.pr_exists == 'false'
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.FORK_REPO }}
-          token: ${{ secrets.ENDOFLIFE_PAT }}
-          path: fork
-
-      - name: Create branch and apply changes
-        if: steps.check.outputs.has_updates == 'true' && steps.pr_check.outputs.pr_exists == 'false'
-        run: |
-          cd fork
-          git config user.name "${{ vars.GIT_NAME }}"
-          git config user.email "${{ vars.GIT_EMAIL }}"
-
-          git fetch origin ${{ env.UPSTREAM_BRANCH }}
-          git checkout -B ${{ env.BRANCH_NAME }} origin/${{ env.UPSTREAM_BRANCH }}
-
-          cp ../pan-os-updated.md ${{ env.PRODUCT_FILE }}
-          git add ${{ env.PRODUCT_FILE }}
-
+          cp ../pan-os-updated.md "$PRODUCT_FILE"
+          git add "$PRODUCT_FILE"
           if git diff --staged --quiet; then
-            echo "No changes to commit"
+            echo "No staged changes to commit"
+            exit 0
+          fi
+          git commit -m "$PR_TITLE"
+
+          if [ -n "$pr_number" ]; then
+            echo "Found open PR #${pr_number} on ${FORK_OWNER}:${BRANCH_NAME}; checking safety for in-place update"
+            commits_json=$(gh api --paginate "repos/${UPSTREAM_REPO}/pulls/${pr_number}/commits?per_page=100" --slurp | jq 'add // []')
+            non_bot_count=$(printf '%s' "$commits_json" | jq \
+              --arg login "$AUTHED_LOGIN" \
+              --arg email "$EFFECTIVE_EMAIL" \
+              '[.[] | select(((.author.login // "") != $login) and ((.commit.author.email // "") != $email))] | length')
+            if ! [[ "$non_bot_count" =~ ^[0-9]+$ ]]; then
+              echo "Error: Unexpected non_bot_count value: $non_bot_count" >&2
+              exit 1
+            fi
+            if [ "$non_bot_count" -gt 0 ]; then
+              echo "Open PR #${pr_number} contains ${non_bot_count} non-bot commit(s); skipping force-push"
+              exit 0
+            fi
+
+            old_sha=$(printf '%s' "$commits_json" | jq -r '.[-1].sha // empty')
+            if ! [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Error: Unexpected commit SHA from PR commits list: $old_sha" >&2
+              exit 1
+            fi
+
+            if git_auth fetch --depth=1 --no-tags "https://github.com/${FORK_REPO}.git" "refs/heads/${BRANCH_NAME}"; then
+              remote_sha=$(git rev-parse FETCH_HEAD)
+              if [ "$remote_sha" = "$old_sha" ] && git diff --quiet "$remote_sha" -- "$PRODUCT_FILE"; then
+                echo "Open PR #${pr_number} already matches updated ${PRODUCT_FILE}; skipping push"
+                exit 0
+              fi
+            fi
+
+            set +e
+            push_err=$(git_auth push \
+              --force-with-lease="refs/heads/${BRANCH_NAME}:${old_sha}" \
+              "https://github.com/${FORK_REPO}.git" \
+              "HEAD:refs/heads/${BRANCH_NAME}" 2>&1)
+            push_rc=$?
+            set -e
+            if [ "$push_rc" -ne 0 ]; then
+              if printf '%s' "$push_err" | grep -qi 'stale info'; then
+                echo "Lease mismatch on ${FORK_REPO}:${BRANCH_NAME} (concurrent commit won race); skipping push"
+                exit 0
+              fi
+              printf '%s\n' "$push_err" >&2
+              exit "$push_rc"
+            fi
+            echo "Updated open PR #${pr_number} in place (title preserved)"
             exit 0
           fi
 
-          git commit -m "${{ env.PR_PREFIX }} Update ${{ steps.check.outputs.title_suffix }}"
-          git push -f origin ${{ env.BRANCH_NAME }}
+          prefix_matches=$(gh pr list \
+            --repo "$UPSTREAM_REPO" \
+            --state open \
+            --author @me \
+            --search "\"${PR_PREFIX}\" in:title" \
+            --limit 100 \
+            --json number,title)
+          prefix_count=$(printf '%s' "$prefix_matches" | jq --arg p "$PR_PREFIX" '[.[] | select(.title | startswith($p))] | length')
+          if ! [[ "$prefix_count" =~ ^[0-9]+$ ]]; then
+            echo "Error: Unexpected prefix_count value: $prefix_count" >&2
+            exit 1
+          fi
+          if [ "$prefix_count" -gt 0 ]; then
+            echo "Open PR matching title prefix '${PR_PREFIX}' already exists (count=$prefix_count), skipping creation"
+            exit 0
+          fi
 
-      - name: Create Pull Request
-        if: steps.check.outputs.has_updates == 'true' && steps.pr_check.outputs.pr_exists == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.ENDOFLIFE_PAT }}
-        run: |
-          gh pr create \
-            --repo ${{ env.UPSTREAM_REPO }} \
-            --base ${{ env.UPSTREAM_BRANCH }} \
-            --head ${{ github.repository_owner }}:${{ env.BRANCH_NAME }} \
-            --title "${{ env.PR_PREFIX }} Update ${{ steps.check.outputs.title_suffix }}" \
-            --body "$(cat <<EOF
-          ## Summary
-          Automated update of PAN-OS versions.
+          git_auth push -f "https://github.com/${FORK_REPO}.git" "HEAD:refs/heads/${BRANCH_NAME}"
 
-          ### Changes
-          ${{ steps.check.outputs.summary }}
+          body_file=$(mktemp)
+          trap 'rm -f "$body_file"' EXIT
+          printf '## Summary\nAutomated update of PAN-OS versions.\n\n### Changes\n%s\n\n---\nData sourced from [PaloAltoVersions.json](https://github.com/%s/blob/%s/%s)\n' \
+            "$PR_SUMMARY" "$SOURCE_REPO" "${SOURCE_REF:-master}" "$JSON_FILE" > "$body_file"
 
-          ---
-          Data sourced from [PaloAltoVersions.json](https://github.com/${{ github.repository }}/blob/master/${{ env.JSON_FILE }})
-          EOF
-          )"
+          created=false
+          for attempt in 1 2; do
+            if gh pr create \
+              --repo "$UPSTREAM_REPO" \
+              --base "$UPSTREAM_BRANCH" \
+              --head "${FORK_OWNER}:${BRANCH_NAME}" \
+              --title "$PR_TITLE" \
+              --body-file "$body_file"; then
+              created=true
+              break
+            fi
+            echo "gh pr create attempt ${attempt} failed; verifying state via REST API" >&2
+            recovery_num=$(gh api "repos/${UPSTREAM_REPO}/pulls?state=open&head=${FORK_OWNER}:${BRANCH_NAME}&per_page=1" --jq '.[0].number // empty' 2>/dev/null || true)
+            if [[ "$recovery_num" =~ ^[0-9]+$ ]]; then
+              echo "Recovered: open PR #${recovery_num} already exists"
+              created=true
+              break
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              sleep 2
+            fi
+          done
+
+          if [ "$created" != true ]; then
+            echo "Error: Failed to create pull request after 2 attempts" >&2
+            exit 1
+          fi
