@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf upstream
-          git init upstream
+          git init -b "$UPSTREAM_BRANCH" upstream
           cd upstream
           git remote add origin "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --filter=blob:none --no-tags origin "+refs/heads/${UPSTREAM_BRANCH}:refs/remotes/origin/${UPSTREAM_BRANCH}"
