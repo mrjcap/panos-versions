@@ -1,5 +1,12 @@
 [
   {
+    "version": "12.2.4-h7",
+    "released-on": "2026/12/28 22:24:12",
+    "latest": "no",
+    "preferred": false,
+    "base": false
+  },
+  {
     "version": "11.1.10-h40",
     "released-on": "2026/12/22 08:52:46",
     "latest": "no",
